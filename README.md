@@ -100,7 +100,7 @@ bun run stage -- `
   --force
 ```
 
-This copies only the components marked `copied`, builds the Cowork-owned support layer, generates launchers, preserves the original source manifest under `provenance/`, and writes the canonical Cowork `runtime.json`.
+This copies only the components marked `copied`, builds the Cowork-owned support layer, slims duplicated or headless-unused payload weight, generates launchers, preserves the original source manifest under `provenance/`, and writes the canonical Cowork `runtime.json`. On `win-x86`, Git is replaced with the pinned MinGit busybox archive unless you pass `--no-mingit`.
 
 No source skill or plugin tree is copied. Marketplace skills consume this runtime through the environment contract below; the marketplace owns their instructions and helper scripts.
 

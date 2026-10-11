@@ -26,6 +26,7 @@ import {
   type RuntimeKeyMaterial,
   type TrustedRuntimeKeys,
 } from "./integrity";
+import { slimStagedRuntime, type SlimResult } from "./slim";
 import type {
   CoworkRuntimeManifest,
   RuntimeAssetId,
@@ -326,6 +327,39 @@ async function generateRuntimeLaunchers(
   );
 }
 
+function componentNote(
+  component: ComponentPlanEntry,
+  slimmed: SlimResult,
+  slimApplied: boolean,
+  asset: RuntimeAssetId,
+): string | undefined {
+  if (!slimApplied) return component.note;
+  const extras: string[] = [];
+  if (component.id === "node-environment") {
+    extras.push(
+      "Staging keeps one copy of each Node package and omits Playwright, Tesseract, and TypeScript type packages.",
+    );
+  }
+  if (component.id === "python-environment" && slimmed.daemonRetargeted) {
+    extras.push(
+      "Staging points artifact_tool_v2 at the runtime Node and removes its bundled Node executable.",
+    );
+  }
+  if (component.id === "libreoffice-headless" && !asset.startsWith("macos-")) {
+    extras.push(
+      "Headless staging removes UI translations, icon themes, LibreOffice Python, and unused share data.",
+    );
+  }
+  if (component.id === "native-tools" && slimmed.popplerPruned) {
+    extras.push("Poppler was reduced to the pdfinfo/pdftoppm library closure.");
+  }
+  if (component.id === "native-tools" && slimmed.installedMinGit && slimmed.minGitVersion) {
+    extras.push(`Git was replaced with MinGit ${slimmed.minGitVersion}.`);
+  }
+  if (extras.length === 0) return component.note;
+  return [component.note, ...extras].filter((part) => part && part.length > 0).join(" ");
+}
+
 function isPathInside(parent: string, candidate: string): boolean {
   const relative = path.relative(path.resolve(parent), path.resolve(candidate));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
@@ -389,6 +423,8 @@ export async function stageRuntime(opts: {
   rustcPath?: string;
   windowsSofficeShimPath?: string;
   signingKey: { keyId: string; privateKey: RuntimeKeyMaterial };
+  slim?: boolean;
+  installMinGit?: boolean;
   log?: (line: string) => void;
 }): Promise<CoworkRuntimeManifest> {
   assertRuntimeVersion(opts.version);
@@ -484,6 +520,21 @@ export async function stageRuntime(opts: {
         throw new Error(`No builder is registered for component ${component.id}.`);
       }
     }
+
+    const slimmed =
+      opts.slim === false
+        ? {
+            installedMinGit: false,
+            minGitVersion: null,
+            popplerPruned: false,
+            daemonRetargeted: false,
+          }
+        : await slimStagedRuntime({
+            runtimeDir: destinationDir,
+            asset: opts.asset,
+            installMinGit: opts.installMinGit === true,
+            ...(opts.log ? { log: opts.log } : {}),
+          });
 
     const symlinks = await normalizeRuntimeSymlinks(destinationDir);
     opts.log?.(
@@ -588,20 +639,23 @@ export async function stageRuntime(opts: {
         targetPlatform: source.targetPlatform,
         targetArch: source.targetArch,
       },
-      components: componentPlan.components.map((component) => ({
-        id: component.id,
-        strategy: component.strategy,
-        path: component.destination,
-        ...(component.source
-          ? {
-              source:
-                component.sourceBase === "component-input"
-                  ? `component-input:${component.source}`
-                  : component.source,
-            }
-          : {}),
-        ...(component.note ? { note: component.note } : {}),
-      })),
+      components: componentPlan.components.map((component) => {
+        const note = componentNote(component, slimmed, opts.slim !== false, opts.asset);
+        return {
+          id: component.id,
+          strategy: component.strategy,
+          path: component.destination,
+          ...(component.source
+            ? {
+                source:
+                  component.sourceBase === "component-input"
+                    ? `component-input:${component.source}`
+                    : component.source,
+              }
+            : {}),
+          ...(note ? { note } : {}),
+        };
+      }),
       versions: {
         ...(source.nodeVersion ? { node: source.nodeVersion } : {}),
         ...(source.pythonVersion ? { python: source.pythonVersion } : {}),
@@ -764,11 +818,9 @@ const MANAGED_NODE_IMPORTS = [
   "pdf-lib",
   "pdfjs-dist/legacy/build/pdf.mjs",
   "pixelmatch",
-  "playwright",
   "pngjs",
   "pptxgenjs",
   "sharp",
-  "tesseract.js",
 ] as const;
 
 async function verifyManagedNodeImports(

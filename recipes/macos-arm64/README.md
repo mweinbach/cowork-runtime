@@ -5,7 +5,7 @@ This recipe captures the buildable portion of OpenAI runtime `26.619.11828` used
 ## Can be assembled by Cowork
 
 - Official Node `24.14.0` ARM64 distribution.
-- Public Node packages pinned in `node-packages.json` with pnpm `11.5.3`.
+- Public Node packages pinned in `node-packages.json` with pnpm `11.5.3`. Playwright, Tesseract, and `@types/node` are intentionally absent.
 - Native Python `3.12.13` plus the public packages pinned in `python-requirements.lock`.
 - Official ARM64 LibreOffice `26.2.3`, pinned by URL and SHA-256 in `libreoffice-sources.json`.
 - Relocatable POSIX launchers under `dependencies/bin`.

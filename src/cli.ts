@@ -46,6 +46,7 @@ Commands:
 Examples:
   bun src/cli.ts prepare-libreoffice --asset win-x86 --force
   bun run stage -- --source C:\\Users\\me\\.cache\\codex-runtimes\\codex-primary-runtime --asset win-x86 --version 2026-06-22 --force
+  bun run stage -- --source C:\\runtime --asset win-x86 --version 2026-06-22 --no-mingit
   bun run stage -- --source /runtime --asset linux-x86 --version 2026-06-22 --component-plan recipes/linux-x86/runtime-components.json --force
   bun run build -- --runtime payloads/win-x86
   bun src/cli.ts reseal --runtime payloads/macos-arm64 --source-public-key staging.pub.pem --source-key-id staging --asset macos-arm64 --version 2026-06-22
@@ -167,6 +168,8 @@ async function main(): Promise<void> {
         ...(option("--soffice-shim")
           ? { windowsSofficeShimPath: path.resolve(option("--soffice-shim") as string) }
           : {}),
+        slim: !flag("--no-slim"),
+        installMinGit: asset === "win-x86" && !flag("--no-slim") && !flag("--no-mingit"),
         log: console.log,
       });
       console.log(JSON.stringify({ destinationDir, manifest }, null, 2));

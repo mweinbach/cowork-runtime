@@ -7,7 +7,7 @@ The release asset remains named `win-x86` by product convention, but the binary 
 ## Can be assembled by Cowork
 
 - Official Node `24.14.0` x64 distribution.
-- Public Node packages pinned in `node-packages.json` with pnpm `11.5.3`.
+- Public Node packages pinned in `node-packages.json` with pnpm `11.5.3`. Playwright, Tesseract, and `@types/node` are intentionally absent.
 - Portable Python `3.12.13` plus the public packages pinned in `python-requirements.lock`.
 - Relocatable launchers under `dependencies/bin`.
 - Cowork's ESM package resolver.
@@ -21,12 +21,11 @@ Before switching the release builder from exact-copy to assembly, add upstream U
 - Python `artifact_tool_v2`.
 - Curated Documents, PDF, Presentations, and Spreadsheets plugin directories.
 
-## Native inputs awaiting dedicated recipes
+## Native inputs
 
-- Portable Git.
-- Poppler.
-- libheif.
-- jxrlib.
+- Git is replaced at stage with pinned [MinGit busybox 64-bit](mingit.json) (`2.56.0.windows.2`) unless `--no-mingit` is passed. The `win-x86` asset stays x64, including when Windows ARM64 runs it under emulation.
+- Poppler is reduced to `pdfinfo`, `pdftoppm`, and the DLLs those binaries reference, plus `share/poppler`.
+- libheif and jxrlib are still copied from the reference payload.
 
-These are redistributable platform payloads, but should move to Cowork-owned fetch-or-build recipes with pinned upstream URLs, checksums, versions, and license inventory before exact-copy is removed.
+libheif and jxrlib should move to Cowork-owned fetch-or-build recipes with pinned upstream URLs, checksums, versions, and license inventory before exact-copy is removed.
 

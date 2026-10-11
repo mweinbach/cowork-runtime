@@ -6,7 +6,7 @@
       "strategy": "copied",
       "source": "dependencies/node",
       "destination": "dependencies/node",
-      "note": "Initial bootstrap copies OpenAI's pinned Node binary and package tree. Replace with a Cowork-owned Node plus lockfile build when the private artifact package has a supported input artifact."
+      "note": "Initial bootstrap copies OpenAI's pinned Node binary and package tree, then hoists it to one copy of each package. Replace with a Cowork-owned Node plus lockfile build when the private artifact package has a supported input artifact."
     },
     {
       "id": "python-environment",
@@ -20,7 +20,7 @@
       "strategy": "copied",
       "source": "dependencies/native",
       "destination": "dependencies/native",
-      "note": "Platform-native Git, Poppler, libheif, and jxrlib payloads are copied until each has a Cowork-owned fetch/build recipe."
+      "note": "Platform-native Git, Poppler, libheif, and jxrlib payloads are copied. Staging then reduces Poppler to the pdfinfo/pdftoppm closure and, on win-x86, replaces Git with pinned MinGit busybox."
     },
     {
       "id": "libreoffice-headless",

@@ -73,6 +73,8 @@ bun run stage -- `
   --force
 ```
 
+Windows staging slims the copied payload before it is signed: Node packages are hoisted to one copy, Playwright/Tesseract/type packages are omitted, LibreOffice UI translations and its private Python are removed, Poppler keeps the `pdfinfo`/`pdftoppm` closure, `artifact_tool_v2` uses the runtime Node instead of its private `node.exe`, and Git is replaced with the pinned MinGit busybox build. Pass `--no-slim` to keep the copied trees, or `--no-mingit` to slim everything except Git.
+
 For a platform-specific component plan:
 
 ```powershell

@@ -268,22 +268,39 @@ async function stripInteractiveWindowsLaunchers(officeRoot: string): Promise<voi
   }
 }
 
-async function pruneNonRuntimeAssets(officeRoot: string, asset: RuntimeAssetId): Promise<void> {
+const HEADLESS_OFFICE_REMOVALS = [
+  "help",
+  "readmes",
+  "program/resource",
+  "program/classes",
+  "share/extensions",
+  "share/gallery",
+  "share/autotext",
+  "share/basic",
+  "share/Scripts",
+  "share/template",
+  "share/tipoftheday",
+  "share/toolbarmode",
+  "share/theme_definitions",
+  "share/themes",
+  "share/wizards",
+] as const;
+
+export async function pruneHeadlessLibreOffice(
+  officeRoot: string,
+  asset: RuntimeAssetId,
+): Promise<void> {
   if (asset.startsWith("macos-")) return;
-  for (const relative of [
-    "help",
-    "readmes",
-    "share/extensions",
-    "share/gallery",
-    "share/template",
-    "share/tipoftheday",
-    "share/toolbarmode",
-    "share/theme_definitions",
-    "share/themes",
-    "share/wizards",
-  ]) {
+  for (const relative of HEADLESS_OFFICE_REMOVALS) {
     await fs.rm(path.join(officeRoot, ...relative.split("/")), { recursive: true, force: true });
   }
+  const program = path.join(officeRoot, "program");
+  const programEntries = await fs.readdir(program, { withFileTypes: true }).catch(() => []);
+  await Promise.all(
+    programEntries
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith("python-core-"))
+      .map((entry) => fs.rm(path.join(program, entry.name), { recursive: true, force: true })),
+  );
   const configDir = path.join(officeRoot, "share", "config");
   const iconArchives = await findFiles(
     configDir,
@@ -407,7 +424,7 @@ export async function prepareLibreOfficeInput(opts: {
       verbatimSymlinks: true,
     });
     if (source.asset === "win-x86") await stripInteractiveWindowsLaunchers(staged);
-    await pruneNonRuntimeAssets(staged, source.asset);
+    await pruneHeadlessLibreOffice(staged, source.asset);
     await fs.writeFile(
       path.join(staged, "cowork-libreoffice.json"),
       `${JSON.stringify(
