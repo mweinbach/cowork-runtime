@@ -2,7 +2,7 @@
 
 Cowork Runtime packages the platform-specific tools and libraries used by the Cowork harness into one versioned release artifact.
 
-The application itself still runs on Bun. This runtime is the managed execution layer for artifact work: Node, Python, package dependencies, and native utilities. Skills and plugins are separate application downloads from the Cowork skills marketplace and are never bundled into this archive.
+The Cowork desktop app, CLI, and server are native Rust binaries (Bun is only used here to run this repository's build, verification, and test scripts). This runtime is the managed execution layer for artifact work: Node, Python, package dependencies, and native utilities. Skills and plugins are separate application downloads from the Cowork skills marketplace and are never bundled into this archive.
 
 ## Maintainer guides
 
@@ -192,7 +192,7 @@ After distribution, never clobber published bytes. Publish a new date version in
 
 ## Download from the harness or CLI
 
-The reusable library exports release selection, download, safe extraction, verification, activation, and environment construction. The standalone CLI uses the same code:
+In `agent-coworker`, the Rust `crates/cowork-env` crate implements release selection, download, safe extraction, verification, activation, and environment construction natively. This repository's reusable TypeScript library (`src/index.ts`) and standalone CLI (`src/cli.ts`) provide the matching contract implementation for local smoke tests and maintainer workflows:
 
 ```powershell
 bun src/cli.ts download `

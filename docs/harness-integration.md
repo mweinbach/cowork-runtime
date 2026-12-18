@@ -23,7 +23,7 @@ buildRuntimeEnv()
 tool context
 ```
 
-Reusable exports are available from [`src/index.ts`](../src/index.ts):
+In `agent-coworker`, the Rust `crates/cowork-env` crate implements this lifecycle natively for the server and CLI. Matching TypeScript exports remain available from [`src/index.ts`](../src/index.ts) for this repository's maintainer CLI and tests:
 
 - `downloadAndInstallRuntime()`
 - `installRuntimeArchive()`
@@ -56,7 +56,7 @@ The desktop UI should not download archives, mutate `current.json`, select binar
 
 Call `buildRuntimeEnv()` using the active runtime and the tool's base environment. Pass the result into shell/tool processes and provider-owned execution processes that need the runtime.
 
-Avoid assigning the full result into global `process.env`. Runtime `PATH` and `NODE_OPTIONS` can affect the server itself, package managers, Electron, and provider subprocesses unexpectedly.
+Avoid assigning the full result into the host server's global environment. Runtime `PATH` and `NODE_OPTIONS` can affect the server itself, package managers, and provider subprocesses unexpectedly.
 
 Sandboxed commands should receive:
 
@@ -89,9 +89,9 @@ Do not permanently probe both old and new cache trees on every turn. If legacy m
 Two supported approaches are possible:
 
 - Download the release on first use and share the same installer as server/CLI deployments.
-- Bundle a verified release ZIP as an app resource, then install it through `installRuntimeArchive()` on first use.
+- Bundle a verified release ZIP as an app resource, then install it through `cowork-env` (or `installRuntimeArchive()` in the reference CLI) on first use.
 
-Do not unpack a second ad hoc runtime into Electron resources and bypass activation/verification. The same manifest and install path should remain authoritative.
+Do not unpack a second ad hoc runtime into packaged desktop app resources and bypass activation/verification. The same manifest and install path should remain authoritative.
 
 ## Diagnostics to expose
 
