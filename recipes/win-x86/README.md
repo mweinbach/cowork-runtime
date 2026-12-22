@@ -24,7 +24,8 @@ Before switching the release builder from exact-copy to assembly, add upstream U
 ## Native inputs
 
 - Git is replaced at stage with pinned [MinGit busybox 64-bit](mingit.json) (`2.56.0.windows.2`) unless `--no-mingit` is passed. The `win-x86` asset stays x64, including when Windows ARM64 runs it under emulation.
-- Poppler is reduced to `pdfinfo`, `pdftoppm`, and the DLLs those binaries reference, plus `share/poppler`.
+- Poppler and the Python package `pdf2image` are in the reference payload. Staging leaves them out.
+- The Visual C++ runtime libraries that `skia.node` needs are copied next to it from libheif's directory.
 - libheif and jxrlib are still copied from the reference payload.
 
 libheif and jxrlib should move to Cowork-owned fetch-or-build recipes with pinned upstream URLs, checksums, versions, and license inventory before exact-copy is removed.

@@ -2,7 +2,7 @@
 
 Cowork Runtime packages the platform-specific tools and libraries used by the Cowork harness into one versioned release artifact.
 
-The Cowork desktop app, CLI, and server are native Rust binaries (Bun is only used here to run this repository's build, verification, and test scripts). This runtime is the managed execution layer for artifact work: Node, Python, package dependencies, and native utilities. Skills and plugins are separate application downloads from the Cowork skills marketplace and are never bundled into this archive.
+The Cowork desktop app, CLI, and server are native Rust binaries (Bun is only used here to run this repository's build, verification, and test scripts). This runtime is the managed execution layer for scripts: Node, Python, package dependencies, and native utilities. Cowork reads, edits, renders, and converts Word, Excel, PowerPoint, and PDF files in its own code, so the runtime contains no LibreOffice or Poppler. Skills and plugins are separate application downloads from the Cowork skills marketplace and are never bundled into this archive.
 
 ## Maintainer guides
 
@@ -52,10 +52,8 @@ Current bootstrap:
 | Relocatable launchers | Generated here | Cowork-owned |
 | Node executable and package tree | Copied from the pinned reference payload | Assemble from official Node, a lockfile, and a supplied private artifact package |
 | Python executable and packages | Copied from the pinned reference payload | Assemble from portable Python and a hashed requirements lock |
-| Git, Poppler, libheif, jxrlib | Copied from the pinned reference payload | Fetch or compile from pinned upstream releases per platform |
+| Git, libheif, jxrlib | Copied from the pinned reference payload | Fetch or compile from pinned upstream releases per platform |
 | `@oai/artifact-tool` | Direct copy | Remains a supplied release input unless build inputs become available |
-| LibreOffice conversion engine | Official binary, checksum-pinned and normalized here | Keep full filter/render compatibility while exposing no interactive launcher |
-| Headless `soffice` policy launcher | Built here; Windows uses a tiny Rust shim | Cowork-owned |
 
 Every installed `runtime.json` records the strategy, path, and provenance of each component. Replacing a copied component with a reproducible builder does not change archive names or the harness integration contract.
 
@@ -69,12 +67,6 @@ Install the small builder dependencies:
 
 ```powershell
 bun install
-```
-
-Prepare the checksum-pinned LibreOffice component on the target operating system. Windows release builders also need a Rust toolchain for the small native `soffice.exe` forwarding shim:
-
-```powershell
-bun run prepare:libreoffice -- --asset win-x86 --force
 ```
 
 Provide the release signing key through a private file. The public key under [`keys/`](keys/) is pinned by consumers; the private key must never enter the repository or build artifacts:
@@ -100,7 +92,7 @@ bun run stage -- `
   --force
 ```
 
-This copies only the components marked `copied`, builds the Cowork-owned support layer, slims duplicated or headless-unused payload weight, generates launchers, preserves the original source manifest under `provenance/`, and writes the canonical Cowork `runtime.json`. On `win-x86`, Git is replaced with the pinned MinGit busybox archive unless you pass `--no-mingit`.
+This copies only the components marked `copied`, builds the Cowork-owned support layer, leaves out the document converters of the source payload, slims duplicated or unused payload weight, generates launchers, preserves the original source manifest under `provenance/`, and writes the canonical Cowork `runtime.json`. On `win-x86`, Git is replaced with the pinned MinGit busybox archive unless you pass `--no-mingit`.
 
 No source skill or plugin tree is copied. Marketplace skills consume this runtime through the environment contract below; the marketplace owns their instructions and helper scripts.
 
@@ -120,11 +112,10 @@ dist/cowork-runtime-win-x86.zip.sha256
 
 ## Build the macOS ARM64 payload
 
-Build on Apple Silicon using the native `darwin-arm64` reference runtime. The platform-specific plan excludes the reference runtime's duplicate LibreOfficeDev tree and packages the checksum-pinned official app instead:
+Build on Apple Silicon using the native `darwin-arm64` reference runtime. The platform-specific plan copies only the native tools that Cowork ships:
 
 ```bash
 bun install --frozen-lockfile
-bun run prepare:libreoffice -- --asset macos-arm64 --force
 bun run stage -- \
   --source "$HOME/.cache/codex-runtimes/codex-primary-runtime" \
   --asset macos-arm64 \
@@ -135,7 +126,7 @@ bun run verify -- --runtime payloads/macos-arm64 --deep --execute
 bun run build -- --runtime payloads/macos-arm64 --asset macos-arm64
 ```
 
-The executable verification imports the managed Node and Python stacks, checks pnpm, Git, Poppler and libheif, confirms native Mach-O architecture, completes a real LibreOffice conversion, and validates the app's Developer ID seal. Staging also rejects broken or escaping symlinks and safely normalizes relocatable sibling links from upstream payloads.
+The executable verification imports the managed Node and Python stacks, checks pnpm, Git, and libheif, and confirms native Mach-O architecture. Staging also rejects broken or escaping symlinks and safely normalizes relocatable sibling links from upstream payloads.
 
 The build creates `dist/cowork-runtime-macos-arm64.zip` and its `.sha256` sidecar.
 
@@ -146,6 +137,19 @@ the **Publish macOS Runtime** workflow. It verifies the staging signature and ex
 tree, re-seals with the repository production key, runs native executable and clean
 install checks, publishes without clobbering existing assets, verifies the public
 download path, and deletes the private staging release.
+
+## Derive a release from a published one
+
+`derive` makes a new version from a published runtime without a source payload. It verifies the published signature and tree, copies them, deletes LibreOffice, Poppler, and `pdf2image`, and signs the result as a new version:
+
+```bash
+bun src/cli.ts derive \
+  --source ~/.cowork/runtime/2026-06-22 \
+  --destination payloads/macos-arm64 \
+  --version YYYY-MM-DD
+```
+
+Everything else stays as it was published. On Windows, the Visual C++ libraries that Poppler's directory used to supply are added next to the module that needs them. The **Publish Derived Runtime** workflow does this for Windows and macOS with the production key, runs both results from a clean install, and publishes them together. See [Release and rollback](docs/releasing-and-rollback.md#derive-from-a-published-release).
 
 ## Test the installer locally
 
@@ -212,13 +216,11 @@ COWORK_RUNTIME_PYTHON
 COWORK_RUNTIME_GIT
 COWORK_RUNTIME_NODE_MODULES
 COWORK_RUNTIME_NODE_RESOLVER
-COWORK_RUNTIME_POPPLER_BIN
-COWORK_RUNTIME_SOFFICE
-COWORK_RUNTIME_LIBREOFFICE_DIR
-COWORK_RUNTIME_LIBREOFFICE_BINARY
 ```
 
 It also prepares `PATH`, exposes both the top-level and pnpm-hoisted package closure through `NODE_PATH`, and adds a Node `--import` resolver hook so marketplace skill builders in writable scratch directories can directly import managed packages such as `@oai/artifact-tool`.
+
+Releases up to `2026-06-22` also set `COWORK_RUNTIME_SOFFICE`, `COWORK_RUNTIME_LIBREOFFICE_DIR`, `COWORK_RUNTIME_LIBREOFFICE_BINARY`, and `COWORK_RUNTIME_POPPLER_BIN`. Treat all four as optional.
 
 ## Skills marketplace boundary
 
@@ -231,20 +233,11 @@ The runtime and skills have independent release lifecycles:
 
 Marketplace helpers that need package locations use `COWORK_RUNTIME_NODE_MODULES`; they must not reach into a Codex cache or assume a mutable compatibility directory.
 
-## LibreOffice and `soffice`
+## Office and PDF files
 
-The OAI reference payload does not carry LibreOffice, so Cowork adds it as a separate, checksum-pinned component input while still publishing one unified runtime ZIP. [`libreoffice-sources.json`](libreoffice-sources.json) pins the official platform archives and hashes.
+Releases up to `2026-06-22` contain a private LibreOffice, a headless `soffice` launcher, Poppler, and `pdf2image`. Cowork versions before native Office support need them and pin that release, so it must stay published.
 
-Only Cowork's launcher under `dependencies/bin` is placed on `PATH`. The private LibreOffice program directory is never exposed. The launcher:
-
-- rejects UI, quick-start, view, and printer command-line modes;
-- always forces headless, invisible, no-logo, no-default, no-restore operation;
-- creates and removes an isolated profile for every invocation;
-- disables synchronous printer detection and profile printer loading;
-- disables document macro execution and system file dialogs;
-- forwards only conversion, text-output, version, and help operations.
-
-On Windows, interactive module launchers such as `soffice.exe`, `swriter.exe`, and `scalc.exe` are removed from the packaged engine. `soffice.com` and `soffice.bin` remain private because they are required for the conversion engine. Rebuilding a custom LibreOffice fork is deliberately avoided: the official filter/render binaries are the compatibility boundary, while the Cowork launcher provides the no-UI/no-print boundary.
+Later releases contain none of them. `stage` leaves them out even when the source payload has them, and `verify` still checks them in releases that declare them.
 
 ## Safety properties
 

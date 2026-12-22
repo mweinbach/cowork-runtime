@@ -60,6 +60,27 @@ refuses to replace an existing public asset, and verifies a fresh public downloa
 before deleting the staging release. The archive builder also verifies the existing
 signature before packaging; it never silently signs a changed staging tree.
 
+## Derive from a published release
+
+Dispatch `.github/workflows/release-derived-runtime.yml` to publish a new version
+that is a copy of a published one without its document converters. It takes the
+published version and the new date. For Windows and macOS ARM64 it:
+
+1. installs the published archive with the pinned public key;
+2. runs `derive`, which deletes the converters and signs the copy;
+3. builds the archive and deletes the private key;
+4. installs the new archive into a clean home and runs `verify --deep --execute`.
+
+Only when both platforms pass does the last job upload the assets to a draft,
+compare the uploaded bytes, and publish. The workflow refuses a version that
+already has a release.
+
+Keep `runtime-2026-06-22` published. Cowork versions before native Office support
+pin it and need its LibreOffice and Poppler.
+
+After publication, change the default runtime version in agent-coworker. Cowork
+installs the version that it pins and does not look for newer ones.
+
 ## Verify the published release
 
 Download into a clean directory instead of trusting the upload response:

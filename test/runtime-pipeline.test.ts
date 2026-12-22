@@ -7,18 +7,22 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { buildRuntimeArchive as buildRuntimeArchiveImpl } from "../src/archive";
+import { deriveRuntime } from "../src/derive";
 import {
   installRuntimeArchive as installRuntimeArchiveImpl,
   listInstalledRuntimes,
   resolveCurrentRuntime,
 } from "../src/install";
-import { readRuntimeManifest } from "../src/manifest";
+import { writeRuntimeIntegrity } from "../src/integrity";
+import { readRuntimeManifest, writeRuntimeManifest } from "../src/manifest";
 import { resealRuntime } from "../src/reseal";
 import {
   buildRuntimeEnv as buildRuntimeEnvImpl,
+  payloadStats,
   stageRuntime as stageRuntimeImpl,
   verifyRuntime as verifyRuntimeImpl,
 } from "../src/runtime";
+import type { CoworkRuntimeManifest } from "../src/types";
 
 const temporaryRoots: string[] = [];
 const execFileAsync = promisify(execFile);
@@ -75,6 +79,8 @@ async function writeExecutable(
   await fs.chmod(destination, 0o755);
 }
 
+const SKIA_DIRECTORY = "dependencies/node/node_modules/skia-canvas/lib";
+
 async function fakeSourceRuntime(root: string): Promise<void> {
   await writeFile(
     root,
@@ -101,27 +107,23 @@ async function fakeSourceRuntime(root: string): Promise<void> {
     '{"name":"@oai/artifact-tool","version":"2.8.13"}\n',
   );
   await writeFile(root, "dependencies/python/python.exe");
+  await writeFile(root, "dependencies/python/Lib/site-packages/pypdf/__init__.py");
+  await writeFile(root, "dependencies/python/Lib/site-packages/pdf2image/__init__.py");
+  await writeFile(root, "dependencies/python/Lib/site-packages/pdf2image-1.17.0.dist-info/METADATA");
   await writeFile(root, "dependencies/native/git/cmd/git.exe");
   await writeFile(root, "dependencies/native/poppler/Library/bin/pdfinfo.exe");
   await writeFile(root, "dependencies/native/poppler/Library/bin/pdftoppm.exe");
   await writeFile(root, "dependencies/native/libheif/libheif/bin/heif-convert.exe");
-  await writeFile(root, "dependencies/native/jxrlib/jxrlib/bin/JxrDecApp.exe");
-}
-
-async function fakeLibreOfficeInput(root: string): Promise<{
-  componentInputDir: string;
-  windowsSofficeShimPath: string;
-}> {
-  const componentInputDir = path.join(root, "component-input");
-  await writeFile(componentInputDir, "libreoffice/program/soffice.com");
+  for (const name of ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]) {
+    await writeFile(root, `dependencies/native/libheif/libheif/bin/${name}`, name);
+  }
   await writeFile(
-    componentInputDir,
-    "libreoffice/cowork-libreoffice.json",
-    '{"schemaVersion":1,"version":"26.2.3","asset":"win-x86"}\n',
+    root,
+    "dependencies/node/node_modules/skia-canvas/package.json",
+    '{"name":"skia-canvas","version":"3.0.8"}\n',
   );
-  const windowsSofficeShimPath = path.join(root, "soffice.exe");
-  await fs.writeFile(windowsSofficeShimPath, "fixture shim");
-  return { componentInputDir, windowsSofficeShimPath };
+  await writeFile(root, `${SKIA_DIRECTORY}/skia.node`);
+  await writeFile(root, "dependencies/native/jxrlib/jxrlib/bin/JxrDecApp.exe");
 }
 
 async function fakeMacSourceRuntime(root: string): Promise<void> {
@@ -154,6 +156,12 @@ async function fakeMacSourceRuntime(root: string): Promise<void> {
     '{"name":"@oai/artifact-tool","version":"2.8.13"}\n',
   );
   await writeExecutable(root, "dependencies/python/bin/python3");
+  await writeFile(root, "dependencies/python/lib/python3.12/site-packages/pypdf/__init__.py");
+  await writeFile(root, "dependencies/python/lib/python3.12/site-packages/pdf2image/__init__.py");
+  await writeFile(
+    root,
+    "dependencies/python/lib/python3.12/site-packages/pdf2image-1.17.0.dist-info/METADATA",
+  );
   await writeFile(root, "dependencies/python/lib/pkgconfig/python-3.12.pc");
   await fs.symlink(
     "/private/build/python/lib/pkgconfig/python-3.12.pc",
@@ -186,18 +194,53 @@ async function fakeMacSourceRuntime(root: string): Promise<void> {
   );
 }
 
-async function fakeMacLibreOfficeInput(root: string): Promise<{ componentInputDir: string }> {
-  const componentInputDir = path.join(root, "component-input");
-  await writeExecutable(
-    componentInputDir,
-    "libreoffice/LibreOffice.app/Contents/MacOS/soffice",
-  );
-  await writeFile(
-    componentInputDir,
-    "libreoffice/cowork-libreoffice.json",
-    '{"schemaVersion":1,"version":"26.2.3","asset":"macos-arm64"}\n',
-  );
-  return { componentInputDir };
+async function payloadPaths(root: string): Promise<string[]> {
+  const entries = await fs.readdir(root, { recursive: true });
+  return entries.map((entry) => entry.split(path.sep).join("/")).sort();
+}
+
+const CONVERTER = /soffice|libreoffice|poppler|pdfinfo|pdftoppm|pdf2image/i;
+
+async function expectNoConverters(root: string, manifest: CoworkRuntimeManifest): Promise<void> {
+  expect((await payloadPaths(root)).filter((entry) => CONVERTER.test(entry))).toEqual([]);
+  expect(Object.keys(manifest.paths).filter((key) => CONVERTER.test(key))).toEqual([]);
+  expect(manifest.components.filter((component) => CONVERTER.test(component.path))).toEqual([]);
+  expect(manifest.versions).not.toHaveProperty("libreOffice");
+}
+
+/** Gives a staged payload the converters and manifest entries of the 2026-06-22 release. */
+async function addPublishedConverters(root: string): Promise<CoworkRuntimeManifest> {
+  await writeFile(root, "cowork/headless-soffice/launcher.mjs");
+  await writeFile(root, "dependencies/bin/soffice.exe");
+  await writeFile(root, "dependencies/bin/soffice.pdb");
+  await writeFile(root, "dependencies/bin/pdfinfo.cmd");
+  await writeFile(root, "dependencies/bin/pdftoppm.cmd");
+  await writeFile(root, "dependencies/libreoffice/program/soffice.com");
+  await writeFile(root, "dependencies/native/poppler/Library/bin/pdfinfo.exe");
+  await writeFile(root, "dependencies/python/Lib/site-packages/pdf2image/__init__.py");
+  const staged = await readRuntimeManifest(root);
+  const manifest: CoworkRuntimeManifest = {
+    ...staged,
+    components: [
+      ...staged.components,
+      { id: "libreoffice-headless", strategy: "copied", path: "dependencies/libreoffice" },
+      { id: "headless-soffice-launcher", strategy: "built", path: "cowork/headless-soffice" },
+    ],
+    versions: { ...staged.versions, libreOffice: "26.2.3" },
+    paths: {
+      ...staged.paths,
+      pdfinfo: "dependencies/bin/pdfinfo.cmd",
+      pdftoppm: "dependencies/bin/pdftoppm.cmd",
+      popplerBin: "dependencies/native/poppler/Library/bin",
+      soffice: "dependencies/bin/soffice.exe",
+      libreOffice: "dependencies/libreoffice",
+      libreOfficeBinary: "dependencies/libreoffice/program/soffice.com",
+    },
+    payload: await payloadStats(root),
+  };
+  await writeRuntimeManifest(root, manifest);
+  await writeRuntimeIntegrity({ root, manifest, privateKey: signingKey.privateKey });
+  return manifest;
 }
 
 afterEach(async () => {
@@ -212,13 +255,11 @@ describe("unified runtime pipeline", () => {
     const source = path.join(root, "source");
     const staged = path.join(root, "payload");
     await fakeSourceRuntime(source);
-    const libreOffice = await fakeLibreOfficeInput(root);
     await stageRuntime({
       sourceDir: source,
       destinationDir: staged,
       asset: "win-x86",
       version: "2026-06-22",
-      ...libreOffice,
     });
 
     await resealRuntime({
@@ -259,6 +300,92 @@ describe("unified runtime pipeline", () => {
     ).rejects.toThrow("Refusing to re-seal an unverified runtime");
   });
 
+  test("derives a release without converters from a published one", async () => {
+    const root = await tempRoot("derive");
+    const source = path.join(root, "source");
+    const published = path.join(root, "published");
+    const derived = path.join(root, "derived");
+    await fakeSourceRuntime(source);
+    await stageRuntime({
+      sourceDir: source,
+      destinationDir: published,
+      asset: "win-x86",
+      version: "2026-06-22",
+    });
+    await fs.rm(path.join(published, ...SKIA_DIRECTORY.split("/"), "msvcp140.dll"));
+    await addPublishedConverters(published);
+    const before = await payloadPaths(published);
+
+    // The published release still verifies and still exposes its converters.
+    expect((await verifyRuntime({ runtimeDir: published, deep: true })).errors).toEqual([]);
+    const publishedEnv = await buildRuntimeEnv(published, {}, "win32");
+    expect(publishedEnv.COWORK_RUNTIME_SOFFICE).toBe(
+      path.join(published, "dependencies", "bin", "soffice.exe"),
+    );
+    expect(publishedEnv.SAL_DISABLE_SYNCHRONOUS_PRINTER_DETECTION).toBe("1");
+
+    const derive = (overrides: Partial<Parameters<typeof deriveRuntime>[0]> = {}) =>
+      deriveRuntime({
+        sourceDir: published,
+        destinationDir: derived,
+        version: "2026-12-22",
+        sourceTrustedKeys: trustedKeys,
+        signingKey: { keyId: TARGET_KEY_ID, privateKey: TARGET_KEY_PAIR.privateKey },
+        execute: false,
+        ...overrides,
+      });
+    await expect(derive({ version: "2026-06-22" })).rejects.toThrow("must be later than");
+    await expect(derive({ expectedAsset: "macos-arm64" })).rejects.toThrow("does not match expected");
+    await expect(derive({ sourceTrustedKeys: {} })).rejects.toThrow("unverified runtime");
+    await expect(derive({ destinationDir: path.join(published, "inside") })).rejects.toThrow(
+      "must not contain one another",
+    );
+    await expect(fs.stat(derived)).rejects.toThrow();
+
+    const { manifest, removed } = await derive();
+    expect(removed).toEqual([
+      "cowork/headless-soffice",
+      "dependencies/bin/pdfinfo.cmd",
+      "dependencies/bin/pdftoppm.cmd",
+      "dependencies/bin/soffice.exe",
+      "dependencies/bin/soffice.pdb",
+      "dependencies/libreoffice",
+      "dependencies/native/poppler",
+      "dependencies/python/Lib/site-packages/pdf2image",
+    ]);
+    const added = `${SKIA_DIRECTORY}/msvcp140.dll`;
+    expect(await fs.readFile(path.join(derived, ...added.split("/")), "utf8")).toBe("msvcp140.dll");
+    expect(manifest.version).toBe("2026-12-22");
+    await expectNoConverters(derived, manifest);
+    const verification = await verifyRuntimeImpl({
+      runtimeDir: derived,
+      deep: true,
+      trustedKeys: { [TARGET_KEY_ID]: TARGET_KEY_PAIR.publicKey },
+    });
+    expect(verification.errors).toEqual([]);
+    expect(
+      JSON.parse(await fs.readFile(path.join(derived, "provenance", "derived-from.json"), "utf8")),
+    ).toMatchObject({ version: "2026-06-22", asset: "win-x86", removed, added: [added] });
+
+    // Everything else is the same, and the published tree is untouched.
+    expect(await payloadPaths(published)).toEqual(before);
+    const kept = (await payloadPaths(derived)).filter(
+      (entry) => entry !== "provenance/derived-from.json" && entry !== added,
+    );
+    expect(before.filter((entry) => !CONVERTER.test(entry))).toEqual(kept);
+
+    await expect(
+      deriveRuntime({
+        sourceDir: derived,
+        destinationDir: path.join(root, "again"),
+        version: "2026-12-23",
+        sourceTrustedKeys: { [TARGET_KEY_ID]: TARGET_KEY_PAIR.publicKey },
+        signingKey,
+        execute: false,
+      }),
+    ).rejects.toThrow("no document converters to remove");
+  });
+
   test("round-trips relocatable macOS ARM64 launchers and symlinks", async () => {
     if (process.platform === "win32") return;
 
@@ -268,7 +395,6 @@ describe("unified runtime pipeline", () => {
     const archive = path.join(root, "dist", "cowork-runtime-macos-arm64.zip");
     const home = path.join(root, "home");
     await fakeMacSourceRuntime(source);
-    const libreOffice = await fakeMacLibreOfficeInput(root);
 
     const manifest = await stageRuntime({
       sourceDir: source,
@@ -277,35 +403,17 @@ describe("unified runtime pipeline", () => {
       version: "2026-06-21",
       createdAt: "2026-06-21T00:00:00.000Z",
       componentPlanPath: path.resolve("recipes/macos-arm64/runtime-components.json"),
-      ...libreOffice,
     });
     expect(manifest.paths).toMatchObject({
       node: "dependencies/node/bin/node",
       python: "dependencies/python/bin/python3",
       pnpm: "dependencies/bin/pnpm",
       git: "dependencies/native/git/bin/git",
-      pdfinfo: "dependencies/bin/pdfinfo",
-      pdftoppm: "dependencies/bin/pdftoppm",
       heifConvert: "dependencies/bin/heif-convert",
       jxrDecApp: "dependencies/bin/JxrDecApp",
-      popplerBin: "dependencies/native/poppler/bin",
-      soffice: "dependencies/bin/soffice",
-      libreOfficeBinary: "dependencies/libreoffice/LibreOffice.app/Contents/MacOS/soffice",
     });
-    expect(manifest.components.map((component) => component.id)).not.toContain(
-      "source-libreoffice-headless",
-    );
-    await expect(
-      fs.stat(path.join(staged, "dependencies", "native", "libreoffice-headless")),
-    ).rejects.toThrow();
-    for (const launcher of [
-      "pnpm",
-      "pdfinfo",
-      "pdftoppm",
-      "heif-convert",
-      "JxrDecApp",
-      "soffice",
-    ]) {
+    await expectNoConverters(staged, manifest);
+    for (const launcher of ["pnpm", "heif-convert", "JxrDecApp"]) {
       const stat = await fs.stat(path.join(staged, "dependencies", "bin", launcher));
       expect(stat.mode & 0o111).not.toBe(0);
     }
@@ -340,9 +448,6 @@ describe("unified runtime pipeline", () => {
 
     const bin = path.join(installed.runtimeDir, "dependencies", "bin");
     expect(await fs.readFile(path.join(bin, "pnpm"), "utf8")).toContain("NODE_OPTIONS= exec");
-    expect((await execFileAsync(path.join(bin, "pdfinfo"), ["--version"])).stdout.trim()).toBe(
-      "pdfinfo:--version",
-    );
     expect((await execFileAsync(path.join(bin, "heif-convert"), ["input.heic"])).stdout.trim())
       .toBe("heif:input.heic");
     expect((await execFileAsync(path.join(bin, "JxrDecApp"), ["input.jxr"])).stdout.trim()).toBe(
@@ -362,7 +467,6 @@ describe("unified runtime pipeline", () => {
     const archive = path.join(root, "dist", "cowork-runtime-win-x86.zip");
     const home = path.join(root, "home");
     await fakeSourceRuntime(source);
-    const libreOffice = await fakeLibreOfficeInput(root);
 
     const stagedManifest = await stageRuntime({
       sourceDir: source,
@@ -370,17 +474,22 @@ describe("unified runtime pipeline", () => {
       asset: "win-x86",
       version: "2026-06-21",
       createdAt: "2026-06-21T00:00:00.000Z",
-      ...libreOffice,
     });
     expect(stagedManifest.components.find((entry) => entry.id === "runtime-launchers")?.strategy).toBe(
       "generated",
     );
     expect(stagedManifest.components.some((entry) => entry.id === "productivity-plugins")).toBe(false);
     expect(stagedManifest.paths).not.toHaveProperty("plugins");
-    expect(stagedManifest.paths.soffice).toBe("dependencies/bin/soffice.exe");
+    await expectNoConverters(staged, stagedManifest);
+    // Poppler's directory used to supply these on computers without the redistributable.
+    expect((await fs.readdir(path.join(staged, ...SKIA_DIRECTORY.split("/")))).sort()).toEqual([
+      "msvcp140.dll",
+      "skia.node",
+      "vcruntime140.dll",
+      "vcruntime140_1.dll",
+    ]);
     expect(stagedManifest.paths.heifConvert).toBe("dependencies/bin/heif-convert.cmd");
     expect(stagedManifest.paths.jxrDecApp).toBe("dependencies/bin/JxrDecApp.cmd");
-    expect(stagedManifest.versions.libreOffice).toBe("26.2.3");
     await expect(fs.stat(path.join(staged, "plugins"))).rejects.toThrow();
     expect(await fs.readFile(path.join(staged, "provenance", "codex-primary-runtime.json"), "utf8"))
       .toContain("fixture.1");
@@ -416,13 +525,11 @@ describe("unified runtime pipeline", () => {
     const source = path.join(root, "source");
     const staged = path.join(root, "payload");
     await fakeSourceRuntime(source);
-    const libreOffice = await fakeLibreOfficeInput(root);
     await stageRuntime({
       sourceDir: source,
       destinationDir: staged,
       asset: "win-x86",
       version: "2026-06-21",
-      ...libreOffice,
     });
     const env = await buildRuntimeEnv(
       staged,
@@ -432,12 +539,15 @@ describe("unified runtime pipeline", () => {
     expect(env.COWORK_RUNTIME_DIR).toBe(staged);
     expect(env.COWORK_RUNTIME_NODE_MODULES).toContain(path.join("dependencies", "node", "node_modules"));
     expect(env.NODE_PATH).toContain(path.join("node_modules", ".pnpm", "node_modules"));
-    expect(env.COWORK_RUNTIME_SOFFICE).toBe(path.join(staged, "dependencies", "bin", "soffice.exe"));
-    expect(env.COWORK_RUNTIME_POPPLER_BIN).toBe(
-      path.join(staged, "dependencies", "native", "poppler", "Library", "bin"),
-    );
-    expect(env.SAL_DISABLE_SYNCHRONOUS_PRINTER_DETECTION).toBe("1");
-    expect(env.PATH).not.toContain(path.join("dependencies", "libreoffice", "program"));
+    for (const name of [
+      "COWORK_RUNTIME_SOFFICE",
+      "COWORK_RUNTIME_LIBREOFFICE_DIR",
+      "COWORK_RUNTIME_LIBREOFFICE_BINARY",
+      "COWORK_RUNTIME_POPPLER_BIN",
+      "SAL_DISABLE_SYNCHRONOUS_PRINTER_DETECTION",
+    ]) {
+      expect(env).not.toHaveProperty(name);
+    }
     expect(env).not.toHaveProperty("COWORK_RUNTIME_PLUGINS_DIR");
     expect(env.PYTHONDONTWRITEBYTECODE).toBe("1");
     expect(env.NODE_OPTIONS).toContain("register.mjs");
@@ -460,7 +570,6 @@ describe("unified runtime pipeline", () => {
     const source = path.join(root, "source");
     const home = path.join(root, "home");
     await fakeSourceRuntime(source);
-    const libreOffice = await fakeLibreOfficeInput(root);
 
     for (const version of ["2026-06-19", "2026-06-20", "2026-06-21"]) {
       const staged = path.join(root, "payloads", version);
@@ -470,7 +579,6 @@ describe("unified runtime pipeline", () => {
         destinationDir: staged,
         asset: "win-x86",
         version,
-        ...libreOffice,
       });
       const built = await buildRuntimeArchive({ runtimeDir: staged, outputFile: archive });
       await installRuntimeArchive({

@@ -51,7 +51,6 @@ cowork/
   node-resolver/
 dependencies/
   bin/
-  libreoffice/
   node/
   python/
   native/
@@ -108,13 +107,9 @@ COWORK_RUNTIME_PYTHON
 COWORK_RUNTIME_GIT
 COWORK_RUNTIME_NODE_MODULES
 COWORK_RUNTIME_NODE_RESOLVER
-COWORK_RUNTIME_POPPLER_BIN
-COWORK_RUNTIME_SOFFICE
-COWORK_RUNTIME_LIBREOFFICE_DIR
-COWORK_RUNTIME_LIBREOFFICE_BINARY
 ```
 
-The result also prepends runtime entrypoints to `PATH`, prepends both the top-level package tree and `.pnpm/node_modules` hoisted closure to `NODE_PATH`, adds the Cowork resolver through `NODE_OPTIONS=--import=...`, forces `PYTHONDONTWRITEBYTECODE=1`, and disables synchronous LibreOffice printer detection. The private LibreOffice program directory is intentionally absent from `PATH`.
+The result also prepends runtime entrypoints to `PATH`, prepends both the top-level package tree and `.pnpm/node_modules` hoisted closure to `NODE_PATH`, adds the Cowork resolver through `NODE_OPTIONS=--import=...`, and forces `PYTHONDONTWRITEBYTECODE=1`.
 
 Marketplace skill helpers use `COWORK_RUNTIME_NODE_MODULES` to find supplied packages. The runtime does not contain or patch skill files, and consumers must never use the runtime as a plugin discovery root.
 
@@ -124,15 +119,16 @@ Do not mutate global `process.env` as the integration mechanism. Construct a per
 
 - Integrity verification authenticates the signed manifest and recomputes the exact file set, file types, sizes, and SHA-256 hashes.
 - Deep verification additionally recomputes payload file count and unpacked bytes before and after executable probes.
-- Executable verification launches Node, Python, and pnpm; imports the Python document stack, `@oai/artifact-tool`, and the public managed Node packages; checks Git, Poppler, and libheif; and performs a real HTML-to-PDF conversion.
-- macOS executable verification also confirms the required Mach-O architecture and validates LibreOffice's nested Developer ID signatures after relocation.
+- Executable verification launches Node, Python, and pnpm; imports the Python packages, `@oai/artifact-tool`, and the public managed Node packages; and checks Git and libheif.
+- macOS executable verification also confirms the required Mach-O architecture after relocation.
+- For releases that declare them, executable verification also checks Poppler, a real HTML-to-PDF conversion, and LibreOffice's Developer ID signatures.
 
 A release requires all three on the target host.
 
-## Managed headless LibreOffice
+## Office and PDF files
 
-Every complete runtime contains a private, platform-native LibreOffice conversion engine and a Cowork-owned headless policy launcher. Manifest paths identify the public launcher, private engine root, and private console executable. A missing path or failed conversion makes the runtime invalid.
+Cowork opens, edits, renders, and converts Word, Excel, PowerPoint, and PDF files in its own code. Runtimes after `2026-06-22` therefore contain no LibreOffice, no `soffice` launcher, no Poppler, and no `pdf2image`.
 
-Host LibreOffice and Poppler installations are never searched. Consumers resolve `COWORK_RUNTIME_SOFFICE` and `COWORK_RUNTIME_POPPLER_BIN` directly. Direct invocation of the private engine or a bare host binary bypasses policy and is unsupported.
+The manifest paths `soffice`, `libreOffice`, `libreOfficeBinary`, `pdfinfo`, `pdftoppm`, and `popplerBin`, the version `libreOffice`, and the matching `COWORK_RUNTIME_*` variables are optional. They exist only in releases up to `2026-06-22`. Consumers must not require them, and must not search the host for a replacement.
 
-The launcher rejects interactive, printing, macro, scripting, and server modes before starting LibreOffice; forces non-interactive flags; isolates configuration in a disposable profile; disables macro execution, system file dialogs, and printer detection; and accepts only conversion, text-output, version, and help operations. The raw engine remains private because LibreOffice's document filters and renderer still require its shared UI libraries even when no UI is displayed.
+Those older releases stay supported for Cowork versions that pin them. Their `soffice` launcher accepts only conversion, text-output, version, and help operations, and their private LibreOffice directory stays off `PATH`.

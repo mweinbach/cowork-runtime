@@ -73,7 +73,7 @@ bun run stage -- `
   --force
 ```
 
-Windows staging slims the copied payload before it is signed: Node packages are hoisted to one copy, Playwright/Tesseract/type packages are omitted, LibreOffice UI translations and its private Python are removed, Poppler keeps the `pdfinfo`/`pdftoppm` closure, `artifact_tool_v2` uses the runtime Node instead of its private `node.exe`, and Git is replaced with the pinned MinGit busybox build. Pass `--no-slim` to keep the copied trees, or `--no-mingit` to slim everything except Git.
+Windows staging slims the copied payload before it is signed: Node packages are hoisted to one copy, Playwright/Tesseract/type packages are omitted, `artifact_tool_v2` uses the runtime Node instead of its private `node.exe`, and Git is replaced with the pinned MinGit busybox build. Pass `--no-slim` to keep the copied trees, or `--no-mingit` to slim everything except Git. Poppler and `pdf2image` are always left out, also with `--no-slim`.
 
 For a platform-specific component plan:
 
@@ -100,13 +100,10 @@ Additionally run entrypoints that are meaningful for the update:
 
 ```powershell
 & "payloads\win-x86\dependencies\bin\pnpm.cmd" --version
-& "payloads\win-x86\dependencies\bin\pdfinfo.cmd" -v
-& "payloads\win-x86\dependencies\bin\pdftoppm.cmd" -v
+& "payloads\win-x86\dependencies\bin\heif-convert.cmd" --version
 ```
 
-After a dependency update, run a representative artifact task using separately installed marketplace skills. A documents task must create a DOCX and exercise the managed headless render path; presentations and spreadsheets should exercise `@oai/artifact-tool` output.
-
-LibreOffice is a required runtime component. Refresh its URL and SHA-256 in `libreoffice-sources.json`, run `prepare-libreoffice` on every target platform, and fail the release if `verify --deep --execute` cannot complete its real PDF conversion.
+After a dependency update, run a representative script with the packages that changed, for example a `python-docx` or `@oai/artifact-tool` script. Office and PDF work in Cowork itself does not use this runtime.
 
 ## 6. Build the release asset
 
@@ -150,6 +147,6 @@ Run `bun run check`, review `git status`, then follow [Release and rollback](rel
 - [ ] Staged runtime passes deep and executable verification.
 - [ ] Generated launchers execute from the relocated payload.
 - [ ] Clean installer extraction passes.
-- [ ] Representative document/PDF/presentation/spreadsheet flows pass.
+- [ ] Representative Node and Python scripts pass.
 - [ ] ZIP and SHA-256 sidecar are attached to the matching release tag.
 - [ ] Schema-2 signature and exact-tree verification pass with the pinned release public key.

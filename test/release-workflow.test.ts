@@ -33,3 +33,32 @@ describe("macOS runtime release workflow", () => {
     expect(workflow).not.toContain("--cleanup-tag");
   });
 });
+
+describe("derived runtime release workflow", () => {
+  const read = () =>
+    fs.readFile(path.join(path.dirname(workflowPath), "release-derived-runtime.yml"), "utf8");
+
+  test("never replaces a release and publishes only after both platforms verify", async () => {
+    const workflow = await read();
+    expect(workflow).toContain("Refusing to change existing release");
+    expect(workflow).toContain("needs: derive");
+    expect(workflow).toContain("--draft \\\n");
+    expect(workflow.indexOf("gh release edit")).toBeGreaterThan(
+      workflow.indexOf('gh release download "$tag"'),
+    );
+    expect(workflow).not.toContain("--clobber");
+    for (const runner of ["windows-2025", "macos-15"]) expect(workflow).toContain(runner);
+  });
+
+  test("runs the derived runtime from a clean install after the private key is gone", async () => {
+    const workflow = await read();
+    const removed = workflow.indexOf("Remove materialized private key");
+    const verified = workflow.indexOf("Verify a clean install");
+    expect(workflow).toContain("bun src/cli.ts derive");
+    expect(removed).toBeGreaterThan(workflow.indexOf("bun src/cli.ts build"));
+    expect(verified).toBeGreaterThan(removed);
+    expect(workflow.slice(verified)).toContain("--execute");
+    // Inputs reach the shell only through the environment.
+    expect(workflow.slice(workflow.indexOf("jobs:"))).not.toContain("${{ inputs.");
+  });
+});

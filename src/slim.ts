@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 
 import yauzl, { type Entry, type ZipFile } from "yauzl";
 
-import { pruneHeadlessLibreOffice } from "./libreoffice";
 import type { RuntimeAssetId } from "./types";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,18 +25,7 @@ export const DROPPED_NODE_PACKAGES = [
 ] as const;
 
 const PACKAGE_NAME = /^(?:@[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+$/;
-const POPPLER_TOOLS = new Set(["pdfinfo.exe", "pdftoppm.exe", "pdfinfo", "pdftoppm"]);
 const PYTHON_STDLIB_REMOVALS = ["tcl", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo", "lib/tkinter"];
-const POPPLER_JUNK = [
-  "include",
-  "pkgconfig",
-  "Library/include",
-  "Library/lib",
-  "Library/pkgconfig",
-  "Library/share",
-  "Library/etc",
-];
-
 const DAEMON_LAUNCH_MARKER = "Cowork runtime node";
 const DAEMON_WINDOWS_LAUNCH = `        if os.name == "nt":
             daemon_binary = bin_dir / "artifact_tool_rpc_daemon.exe"
@@ -90,7 +78,6 @@ export type MinGitRecipe = {
 export type SlimResult = {
   installedMinGit: boolean;
   minGitVersion: string | null;
-  popplerPruned: boolean;
   daemonRetargeted: boolean;
 };
 
@@ -315,68 +302,6 @@ export async function dedupeNodeModules(nodeModules: string): Promise<number> {
     if (children.length === 0) await fs.rm(scopeDir, { recursive: true, force: true });
   }
   return removed;
-}
-
-function referencedLibraries(file: Buffer, siblingDlls: Set<string>): string[] {
-  const text = file.toString("latin1").toLowerCase();
-  const hits: string[] = [];
-  for (const name of siblingDlls) {
-    if (text.includes(name)) hits.push(name);
-  }
-  return hits;
-}
-
-async function prunePopplerBin(binDir: string): Promise<boolean> {
-  const entries = await fs.readdir(binDir, { withFileTypes: true }).catch(() => []);
-  const binaries = entries.filter(
-    (entry) => entry.isFile() && /\.(?:dll|exe)$/i.test(entry.name),
-  );
-  if (!binaries.some((entry) => POPPLER_TOOLS.has(entry.name.toLowerCase()))) return false;
-  const byLower = new Map(binaries.map((entry) => [entry.name.toLowerCase(), entry.name]));
-  const dlls = new Set(
-    [...byLower.keys()].filter((name) => name.endsWith(".dll")),
-  );
-  const keep = new Set<string>();
-  const queue = [...byLower.keys()].filter((name) => POPPLER_TOOLS.has(name));
-  while (queue.length > 0) {
-    const name = queue.pop();
-    if (!name || keep.has(name)) continue;
-    const actual = byLower.get(name);
-    if (!actual) continue;
-    keep.add(name);
-    const bytes = await fs.readFile(path.join(binDir, actual));
-    for (const dependency of referencedLibraries(bytes, dlls)) {
-      if (!keep.has(dependency)) queue.push(dependency);
-    }
-  }
-  await Promise.all(
-    binaries
-      .filter((entry) => !keep.has(entry.name.toLowerCase()))
-      .map((entry) => fs.rm(path.join(binDir, entry.name), { force: true })),
-  );
-  return true;
-}
-
-export async function prunePoppler(popplerRoot: string): Promise<boolean> {
-  if (!(await pathExists(popplerRoot))) return false;
-  let pruned = false;
-  const visit = async (dir: string): Promise<void> => {
-    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const child = path.join(dir, entry.name);
-      if (entry.name.toLowerCase() === "bin") pruned = (await prunePopplerBin(child)) || pruned;
-      else await visit(child);
-    }
-  };
-  await visit(popplerRoot);
-  if (!pruned) return false;
-  await Promise.all(
-    POPPLER_JUNK.map((relative) =>
-      fs.rm(path.join(popplerRoot, ...relative.split("/")), { recursive: true, force: true }),
-    ),
-  );
-  return true;
 }
 
 export async function prunePythonStdlib(pythonRoot: string): Promise<void> {
@@ -636,16 +561,6 @@ export async function slimStagedRuntime(opts: {
       opts.log?.("Pointed artifact_tool_v2 at the runtime Node and removed its bundled node.exe");
     }
   }
-  const office = path.join(opts.runtimeDir, "dependencies", "libreoffice");
-  if (await pathExists(office)) await pruneHeadlessLibreOffice(office, opts.asset);
-
-  let popplerPruned = false;
-  const poppler = path.join(opts.runtimeDir, "dependencies", "native", "poppler");
-  if (await pathExists(poppler)) {
-    popplerPruned = await prunePoppler(poppler);
-    if (popplerPruned) opts.log?.("Pruned Poppler to the pdfinfo/pdftoppm library closure");
-  }
-
   let installedMinGit = false;
   let minGitVersion: string | null = null;
   if (opts.installMinGit && opts.asset === "win-x86") {
@@ -658,5 +573,5 @@ export async function slimStagedRuntime(opts: {
     });
     installedMinGit = true;
   }
-  return { installedMinGit, minGitVersion, popplerPruned, daemonRetargeted };
+  return { installedMinGit, minGitVersion, daemonRetargeted };
 }

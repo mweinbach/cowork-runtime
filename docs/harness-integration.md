@@ -80,7 +80,7 @@ When agent-coworker adopts this package:
 3. Map tool environments to the unified manifest while leaving plugin discovery on marketplace/user/project roots.
 4. Run provider, sandbox, document, presentation, spreadsheet, and packaged-desktop tests.
 5. Remove the old split bootstrap code, state files, and bundle flags after the unified path verifies.
-6. Remove the legacy standalone LibreOffice downloader/cache. Resolve only the `soffice` launcher supplied by the active unified runtime.
+6. Remove the legacy standalone LibreOffice downloader/cache. Do not call `soffice` or Poppler, not even from a runtime that has them.
 
 Do not permanently probe both old and new cache trees on every turn. If legacy migration is needed, make it an explicit one-time migration with recorded state.
 
@@ -106,6 +106,5 @@ A runtime status response should include:
 - available update date;
 - last install/download error;
 - whether the host is using emulation.
-- managed headless LibreOffice version and real conversion health, reported as part of runtime integrity.
 
 Keep download and activation separate controls so a runtime can be preloaded, verified, and then promoted deliberately.

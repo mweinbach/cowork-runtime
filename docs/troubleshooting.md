@@ -50,24 +50,22 @@ Confirm the bundled Python executable is used, not system Python:
 
 ```powershell
 & "$Runtime\dependencies\python\python.exe" --version
-& "$Runtime\dependencies\python\python.exe" -c "import docx,lxml,PIL,pandas,numpy,pypdf,pdfplumber,reportlab,pdf2image; print('ok')"
+& "$Runtime\dependencies\python\python.exe" -c "import docx,lxml,PIL,pandas,numpy,pypdf,pdfplumber,reportlab; print('ok')"
 ```
 
 Do not repair an installed runtime with `pip install`. Update the recipe and publish a new immutable runtime.
 
-## `soffice` is unavailable
+## `soffice`, `pdfinfo`, or `pdftoppm` is unavailable
 
-The runtime is incomplete or damaged. Do not fall back to a host LibreOffice installation.
+This is expected in runtimes after `2026-06-22`. Cowork handles Office and PDF files itself, with its `doc_*`, `sheet_*`, `slides_*`, `pdf_*`, and `office_to_pdf` tools.
 
-- Check that `COWORK_RUNTIME_SOFFICE` points to `dependencies/bin/soffice` (or `soffice.exe`) inside the active version.
-- Check that `COWORK_RUNTIME_POPPLER_BIN` points to the signed Poppler directory; document rendering intentionally does not fall back to host tools.
+- A Cowork version without those tools pins `2026-06-22`. Activate that version again: `bun src/cli.ts activate --version 2026-06-22`.
+- A skill or script that calls these programs must be changed. Do not fall back to a host installation.
+- In a `2026-06-22` runtime, run `verify --deep --execute`. It performs a real PDF conversion. Reinstall the release if it fails.
 
-- Run `cowork-runtime verify --deep --execute`; it performs a real PDF conversion.
-- Reinstall the release if a manifest path or payload count is wrong.
-- Activate the retained fallback version if the latest release fails.
-- If building locally, rerun `prepare-libreoffice`, then stage and rebuild the full ZIP.
+## `skia.node` cannot be loaded on Windows
 
-The raw `dependencies/libreoffice/program` directory must remain off `PATH`. Never invoke it directly to bypass the headless policy launcher.
+`msvcp140.dll`, `vcruntime140.dll`, and `vcruntime140_1.dll` must be next to `skia.node`. If they are missing, the runtime was not made with `stage` or `derive`.
 
 ## Runtime integrity or schema error
 

@@ -32,14 +32,11 @@ The source must contain a `runtime.json` with `bundleVersion`, `targetPlatform`,
 dependencies/node/
 dependencies/python/
 dependencies/native/
-runtime-inputs/<asset>/libreoffice/
 ```
 
 The exact executable candidates are resolved in [`src/runtime.ts`](../src/runtime.ts). Add candidates rather than scattering platform checks through consumers.
 
 Build or acquire the payload on the target OS. A source tree copied from another platform can contain valid-looking paths while still carrying unusable native modules.
-
-Run `bun src/cli.ts prepare-libreoffice --asset <asset>` on that target OS. The command downloads the pinned official archive from `libreoffice-sources.json`, verifies SHA-256 before extraction, normalizes the engine into `runtime-inputs/<asset>/libreoffice`, and records provenance. Add or update the asset metadata before staging a new platform.
 
 ## 3. Create the platform recipe
 
@@ -87,9 +84,8 @@ Update [`src/runtime.ts`](../src/runtime.ts) for the platform's actual layout:
 - Node modules directory;
 - pnpm launcher;
 - Git executable;
-- Poppler entrypoints;
+- libheif and jxrlib entrypoints;
 - `@oai/artifact-tool` package root.
-- managed `soffice` launcher and private LibreOffice console binary.
 
 Keep manifest paths POSIX-style even on Windows. Convert them to native paths only at runtime.
 
@@ -116,7 +112,7 @@ The ZIP builder and extractor support executable modes and contained relative sy
 ### macOS
 
 - Build separately for x64 and ARM64; do not infer compatibility from JavaScript-only tests.
-- Verify native Node modules, Python wheels, Poppler, and other Mach-O binaries with the intended architecture.
+- Verify native Node modules, Python wheels, libheif, and other Mach-O binaries with the intended architecture.
 - Decide whether downloaded binaries require signing or notarization before product distribution.
 - Check quarantine behavior on a clean machine.
 - Keep symlinks inside the runtime root and verify executable modes after extraction.
@@ -135,10 +131,6 @@ The ZIP builder and extractor support executable modes and contained relative sy
 - Ensure runtime DLL lookup succeeds after relocation.
 - Test generated `.cmd` launchers through both PowerShell and `cmd.exe`.
 - For ARM64, test from an ARM64 machine even though `win-x86` runs under x64 emulation.
-
-### Managed LibreOffice component
-
-LibreOffice must be prepared from the pinned platform archive and included in the ZIP. Keep its private program directory off `PATH`; only generate the Cowork policy launcher in `dependencies/bin`. Platform validation must prove that the launcher blocks printing/UI options and completes a real document-to-PDF conversion without opening a window. Preserve macOS application signing by leaving the signed app payload intact and enforcing the boundary at the launcher.
 
 ## 7. Add tests and CI coverage
 
@@ -168,6 +160,5 @@ All platform assets for a date share one release tag. Build each asset on its na
 - [ ] Modes and symlinks survive ZIP round-trip.
 - [ ] Deep and executable verification pass after clean extraction.
 - [ ] Representative artifact workflow passes.
-- [ ] Managed headless `soffice` rejects UI/printing modes and passes a real conversion.
 - [ ] Release asset and SHA-256 sidecar published; schema-2 signature verifies with the pinned release key.
 - [ ] Harness selection test added.

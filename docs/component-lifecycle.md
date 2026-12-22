@@ -55,11 +55,15 @@ Skills and plugins are not runtime components. Their source of truth is the Cowo
 
 Do not copy, transform, or patch skill content during runtime staging. Marketplace helpers must consume the public runtime environment contract, including `COWORK_RUNTIME_NODE_MODULES`, rather than a Codex cache path.
 
-LibreOffice is a checksum-pinned component input because the reference runtime does not contain it. Cowork copies the normalized official engine into the unified ZIP and builds the headless policy launcher itself. The private engine remains upstream-supplied; the public no-UI/no-print boundary is Cowork-owned.
+## Document converters
+
+LibreOffice, Poppler, and `pdf2image` are not components. Cowork handles Office and PDF files itself. The reference payload still contains Poppler and `pdf2image`, so `stageRuntime()` deletes them with `removeOfficeConverters()` in [`src/native-office.ts`](../src/native-office.ts) before anything is signed.
+
+A native library that was only reachable through a deleted directory is easy to miss. On Windows, `skia.node` found the Visual C++ runtime in Poppler's directory. `placeVisualCppRuntime()` now puts it next to the module. Continuous integration cannot detect such a gap, because GitHub's Windows runners have the redistributable installed. Inspect the DLL imports when you remove a native component.
 
 ## Native dependency policy
 
-For Git, Poppler, libheif, jxrlib, and future native tools:
+For Git, libheif, jxrlib, and future native tools:
 
 - prefer official reproducible releases with published hashes;
 - otherwise build in native CI from a pinned source revision;

@@ -26,6 +26,7 @@ import {
   type RuntimeKeyMaterial,
   type TrustedRuntimeKeys,
 } from "./integrity";
+import { placeVisualCppRuntime, removeOfficeConverters } from "./native-office";
 import { slimStagedRuntime, type SlimResult } from "./slim";
 import type {
   CoworkRuntimeManifest,
@@ -172,7 +173,7 @@ async function requireExisting(
   return found;
 }
 
-async function payloadStats(runtimeDir: string): Promise<{ fileCount: number; unpackedBytes: number }> {
+export async function payloadStats(runtimeDir: string): Promise<{ fileCount: number; unpackedBytes: number }> {
   let fileCount = 0;
   let unpackedBytes = 0;
   const visit = async (dir: string): Promise<void> => {
@@ -211,44 +212,9 @@ async function writeExecutable(filePath: string, content: string): Promise<void>
   if (process.platform !== "win32") await fs.chmod(filePath, 0o755);
 }
 
-async function buildWindowsSofficeShim(opts: {
-  destination: string;
-  supportDir: string;
-  rustcPath?: string;
-  prebuiltPath?: string;
-}): Promise<void> {
-  await fs.mkdir(path.dirname(opts.destination), { recursive: true });
-  if (opts.prebuiltPath) {
-    await fs.copyFile(path.resolve(opts.prebuiltPath), opts.destination);
-    return;
-  }
-  const source = path.join(opts.supportDir, "headless-soffice", "shim.rs");
-  await execFileAsync(opts.rustcPath ?? "rustc", [
-    source,
-    "--edition=2021",
-    "--target",
-    "x86_64-pc-windows-msvc",
-    "-C",
-    "opt-level=z",
-    "-C",
-    "strip=symbols",
-    "-o",
-    opts.destination,
-  ], {
-    windowsHide: true,
-    timeout: 120_000,
-    maxBuffer: 4 * 1024 * 1024,
-  });
-}
-
 async function generateRuntimeLaunchers(
   runtimeDir: string,
   asset: RuntimeAssetId,
-  opts: {
-    supportDir: string;
-    rustcPath?: string;
-    windowsSofficeShimPath?: string;
-  },
 ): Promise<void> {
   const binDir = path.join(runtimeDir, "dependencies", "bin");
   await fs.mkdir(binDir, { recursive: true });
@@ -262,8 +228,6 @@ async function generateRuntimeLaunchers(
       ),
     );
     const nativeLaunchers: Array<[string, string]> = [
-      ["pdfinfo.cmd", '"%~dp0..\\native\\poppler\\Library\\bin\\pdfinfo.exe" %*'],
-      ["pdftoppm.cmd", '"%~dp0..\\native\\poppler\\Library\\bin\\pdftoppm.exe" %*'],
       ["heif-convert.cmd", '"%~dp0..\\native\\libheif\\libheif\\bin\\heif-convert.exe" %*'],
       ["JxrDecApp.cmd", '"%~dp0..\\native\\jxrlib\\jxrlib\\bin\\JxrDecApp.exe" %*'],
     ];
@@ -279,14 +243,6 @@ async function generateRuntimeLaunchers(
       }
       await writeExecutable(path.join(binDir, name), cmd(command));
     }
-    await buildWindowsSofficeShim({
-      destination: path.join(binDir, "soffice.exe"),
-      supportDir: opts.supportDir,
-      ...(opts.rustcPath ? { rustcPath: opts.rustcPath } : {}),
-      ...(opts.windowsSofficeShimPath
-        ? { prebuiltPath: opts.windowsSofficeShimPath }
-        : {}),
-    });
     return;
   }
 
@@ -301,8 +257,6 @@ async function generateRuntimeLaunchers(
     ),
   );
   for (const [name, candidates] of [
-    ["pdfinfo", ["../native/poppler/bin/pdfinfo", "../native/poppler/Library/bin/pdfinfo"]],
-    ["pdftoppm", ["../native/poppler/bin/pdftoppm", "../native/poppler/Library/bin/pdftoppm"]],
     [
       "heif-convert",
       ["../native/libheif/libheif/bin/heif-convert", "../native/libheif/bin/heif-convert"],
@@ -316,22 +270,14 @@ async function generateRuntimeLaunchers(
       }
       return null;
     })();
-  if (target) await writeExecutable(path.join(binDir, name), shellLauncher(target));
+    if (target) await writeExecutable(path.join(binDir, name), shellLauncher(target));
   }
-  await writeExecutable(
-    path.join(binDir, "soffice"),
-    shellLauncher(
-      "../node/bin/node",
-      '"$SCRIPT_DIR/../../cowork/headless-soffice/launcher.mjs" ',
-    ),
-  );
 }
 
 function componentNote(
   component: ComponentPlanEntry,
   slimmed: SlimResult,
   slimApplied: boolean,
-  asset: RuntimeAssetId,
 ): string | undefined {
   if (!slimApplied) return component.note;
   const extras: string[] = [];
@@ -345,14 +291,6 @@ function componentNote(
       "Staging points artifact_tool_v2 at the runtime Node and removes its bundled Node executable.",
     );
   }
-  if (component.id === "libreoffice-headless" && !asset.startsWith("macos-")) {
-    extras.push(
-      "Headless staging removes UI translations, icon themes, LibreOffice Python, and unused share data.",
-    );
-  }
-  if (component.id === "native-tools" && slimmed.popplerPruned) {
-    extras.push("Poppler was reduced to the pdfinfo/pdftoppm library closure.");
-  }
   if (component.id === "native-tools" && slimmed.installedMinGit && slimmed.minGitVersion) {
     extras.push(`Git was replaced with MinGit ${slimmed.minGitVersion}.`);
   }
@@ -360,7 +298,7 @@ function componentNote(
   return [component.note, ...extras].filter((part) => part && part.length > 0).join(" ");
 }
 
-function isPathInside(parent: string, candidate: string): boolean {
+export function isPathInside(parent: string, candidate: string): boolean {
   const relative = path.relative(path.resolve(parent), path.resolve(candidate));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
@@ -420,8 +358,6 @@ export async function stageRuntime(opts: {
   supportDir?: string;
   componentInputDir?: string;
   componentPlanPath?: string;
-  rustcPath?: string;
-  windowsSofficeShimPath?: string;
   signingKey: { keyId: string; privateKey: RuntimeKeyMaterial };
   slim?: boolean;
   installMinGit?: boolean;
@@ -471,7 +407,7 @@ export async function stageRuntime(opts: {
         if (!stat) {
           const hint =
             component.sourceBase === "component-input"
-              ? ` Run prepare-libreoffice for ${opts.asset} first.`
+              ? ` Prepare it under ${componentInputDir} first.`
               : "";
           throw new Error(`Component source is missing: ${sourcePath}.${hint}`);
         }
@@ -494,25 +430,9 @@ export async function stageRuntime(opts: {
           dereference: false,
           verbatimSymlinks: true,
         });
-      } else if (component.id === "headless-soffice-launcher") {
-        const launcherSource = path.join(supportDir, "headless-soffice");
-        opts.log?.("Building Cowork headless soffice support layer");
-        await fs.mkdir(path.dirname(destination), { recursive: true });
-        await fs.cp(launcherSource, destination, {
-          recursive: true,
-          force: true,
-          dereference: false,
-          verbatimSymlinks: true,
-        });
       } else if (component.id === "runtime-launchers") {
         opts.log?.("Generating relocatable runtime launchers");
-        await generateRuntimeLaunchers(destinationDir, opts.asset, {
-          supportDir,
-          ...(opts.rustcPath ? { rustcPath: opts.rustcPath } : {}),
-          ...(opts.windowsSofficeShimPath
-            ? { windowsSofficeShimPath: opts.windowsSofficeShimPath }
-            : {}),
-        });
+        await generateRuntimeLaunchers(destinationDir, opts.asset);
       } else if (component.id === "source-provenance") {
         await fs.mkdir(path.dirname(destination), { recursive: true });
         await fs.writeFile(destination, `${JSON.stringify(source, null, 2)}\n`, "utf8");
@@ -521,12 +441,17 @@ export async function stageRuntime(opts: {
       }
     }
 
+    const converters = await removeOfficeConverters(destinationDir);
+    if (converters.length > 0) {
+      opts.log?.(`Left out document converters: ${converters.join(", ")}`);
+    }
+    if (opts.asset === "win-x86") await placeVisualCppRuntime(destinationDir);
+
     const slimmed =
       opts.slim === false
         ? {
             installedMinGit: false,
             minGitVersion: null,
-            popplerPruned: false,
             daemonRetargeted: false,
           }
         : await slimStagedRuntime({
@@ -580,14 +505,6 @@ export async function stageRuntime(opts: {
       "dependencies/native/git/cmd/git.exe",
       "dependencies/native/git/bin/git",
     ], "Git");
-    const pdfinfo = await requireExisting(destinationDir, [
-      "dependencies/bin/pdfinfo.cmd",
-      "dependencies/bin/pdfinfo",
-    ], "pdfinfo launcher");
-    const pdftoppm = await requireExisting(destinationDir, [
-      "dependencies/bin/pdftoppm.cmd",
-      "dependencies/bin/pdftoppm",
-    ], "pdftoppm launcher");
     const heifConvert = await requireExisting(destinationDir, [
       "dependencies/bin/heif-convert.cmd",
       "dependencies/bin/heif-convert",
@@ -596,35 +513,6 @@ export async function stageRuntime(opts: {
       "dependencies/bin/JxrDecApp.cmd",
       "dependencies/bin/JxrDecApp",
     ], "JxrDecApp launcher");
-    const popplerBin = await requireExisting(destinationDir, [
-      "dependencies/native/poppler/Library/bin",
-      "dependencies/native/poppler/bin",
-    ], "Poppler binary directory");
-    const libreOffice = await requireExisting(
-      destinationDir,
-      ["dependencies/libreoffice"],
-      "managed LibreOffice payload",
-    );
-    const libreOfficeBinary = await requireExisting(
-      destinationDir,
-      [
-        "dependencies/libreoffice/program/soffice.com",
-        "dependencies/libreoffice/program/soffice",
-        "dependencies/libreoffice/LibreOffice.app/Contents/MacOS/soffice",
-      ],
-      "private LibreOffice executable",
-    );
-    const soffice = await requireExisting(
-      destinationDir,
-      ["dependencies/bin/soffice.exe", "dependencies/bin/soffice"],
-      "Cowork headless soffice launcher",
-    );
-    const libreOfficeProvenance = JSON.parse(
-      await fs.readFile(path.join(libreOffice, "cowork-libreoffice.json"), "utf8"),
-    ) as { version?: unknown };
-    if (typeof libreOfficeProvenance.version !== "string" || !libreOfficeProvenance.version) {
-      throw new Error("Prepared LibreOffice provenance is missing its version.");
-    }
     const stats = await payloadStats(destinationDir);
     const manifest: CoworkRuntimeManifest = {
       schemaVersion: 2,
@@ -640,7 +528,7 @@ export async function stageRuntime(opts: {
         targetArch: source.targetArch,
       },
       components: componentPlan.components.map((component) => {
-        const note = componentNote(component, slimmed, opts.slim !== false, opts.asset);
+        const note = componentNote(component, slimmed, opts.slim !== false);
         return {
           id: component.id,
           strategy: component.strategy,
@@ -660,7 +548,6 @@ export async function stageRuntime(opts: {
         ...(source.nodeVersion ? { node: source.nodeVersion } : {}),
         ...(source.pythonVersion ? { python: source.pythonVersion } : {}),
         ...(source.pnpmVersion ? { pnpm: source.pnpmVersion } : {}),
-        libreOffice: libreOfficeProvenance.version,
       },
       paths: {
         bin: toManifestPath(destinationDir, bin),
@@ -671,14 +558,8 @@ export async function stageRuntime(opts: {
         artifactToolPackage: toManifestPath(destinationDir, artifactToolPackage),
         pnpm: toManifestPath(destinationDir, pnpm),
         git: toManifestPath(destinationDir, git),
-        pdfinfo: toManifestPath(destinationDir, pdfinfo),
-        pdftoppm: toManifestPath(destinationDir, pdftoppm),
         heifConvert: toManifestPath(destinationDir, heifConvert),
         jxrDecApp: toManifestPath(destinationDir, jxrDecApp),
-        popplerBin: toManifestPath(destinationDir, popplerBin),
-        soffice: toManifestPath(destinationDir, soffice),
-        libreOffice: toManifestPath(destinationDir, libreOffice),
-        libreOfficeBinary: toManifestPath(destinationDir, libreOfficeBinary),
       },
       payload: stats,
       integrity: {
@@ -748,17 +629,20 @@ export async function buildRuntimeEnv(
   result.COWORK_RUNTIME_PYTHON = absolute(manifest.paths.python);
   result.COWORK_RUNTIME_NODE_MODULES = nodeModules;
   result.COWORK_RUNTIME_NODE_RESOLVER = absolute(manifest.paths.nodeResolver);
+  // Releases up to 2026-06-22 declare Poppler and LibreOffice. Later ones have neither.
   if (manifest.paths.popplerBin) {
     result.COWORK_RUNTIME_POPPLER_BIN = absolute(manifest.paths.popplerBin);
   }
-  if (manifest.paths.soffice) result.COWORK_RUNTIME_SOFFICE = absolute(manifest.paths.soffice);
+  if (manifest.paths.soffice) {
+    result.COWORK_RUNTIME_SOFFICE = absolute(manifest.paths.soffice);
+    result.SAL_DISABLE_SYNCHRONOUS_PRINTER_DETECTION = "1";
+  }
   if (manifest.paths.libreOffice) {
     result.COWORK_RUNTIME_LIBREOFFICE_DIR = absolute(manifest.paths.libreOffice);
   }
   if (manifest.paths.libreOfficeBinary) {
     result.COWORK_RUNTIME_LIBREOFFICE_BINARY = absolute(manifest.paths.libreOfficeBinary);
   }
-  result.SAL_DISABLE_SYNCHRONOUS_PRINTER_DETECTION = "1";
   return result;
 }
 
@@ -909,9 +793,6 @@ export async function verifyRuntime(opts: {
     if (!stat) errors.push(`Missing runtime path ${name}: ${relative}`);
     else checks[name] = relative;
   }
-  for (const key of ["soffice", "libreOffice", "libreOfficeBinary"] as const) {
-    if (!manifest.paths[key]) errors.push(`Runtime is missing required managed LibreOffice path: ${key}.`);
-  }
   if (opts.deep) {
     const stats = await payloadStats(runtimeDir);
     checks.payload = `${stats.fileCount} files, ${stats.unpackedBytes} bytes`;
@@ -939,7 +820,7 @@ export async function verifyRuntime(opts: {
         python,
         [
           "-c",
-          "import docx,lxml,PIL,pandas,numpy,pypdf,pdfplumber,reportlab,pdf2image; print('ok')",
+          "import docx,lxml,PIL,pandas,numpy,pypdf,pdfplumber,reportlab; print('ok')",
         ],
         env,
       );

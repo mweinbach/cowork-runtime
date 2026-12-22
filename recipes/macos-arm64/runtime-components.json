@@ -22,12 +22,6 @@
       "destination": "dependencies/native/git"
     },
     {
-      "id": "native-poppler",
-      "strategy": "copied",
-      "source": "dependencies/native/poppler",
-      "destination": "dependencies/native/poppler"
-    },
-    {
       "id": "native-libheif",
       "strategy": "copied",
       "source": "dependencies/native/libheif",
@@ -40,22 +34,9 @@
       "destination": "dependencies/native/jxrlib"
     },
     {
-      "id": "libreoffice-headless",
-      "strategy": "copied",
-      "sourceBase": "component-input",
-      "source": "libreoffice",
-      "destination": "dependencies/libreoffice",
-      "note": "Uses the checksum-pinned official Apple Silicon LibreOffice app and excludes the reference runtime's duplicate LibreOfficeDev payload."
-    },
-    {
       "id": "node-module-resolver",
       "strategy": "built",
       "destination": "cowork/node-resolver"
-    },
-    {
-      "id": "headless-soffice-launcher",
-      "strategy": "built",
-      "destination": "cowork/headless-soffice"
     },
     {
       "id": "runtime-launchers",
